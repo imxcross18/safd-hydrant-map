@@ -22,18 +22,63 @@ const db = url && key ? createClient(url, key) : null;
 const bounds = [[0, 0], [8192, 8192]];
 const TILE_URL = 'https://viruxe.github.io/gtav-map-tiles';
 
-// Sistema de coordenadas para las teselas GTA V
+// SISTEMA DE COORDENADAS GTA V
 const GTA_CRS = L.extend({}, L.CRS.Simple, {
   transformation: new L.Transformation(1 / 32, 0, 1 / 32, 0)
 });
 
-// ICONO DE LOS HIDRANTES
-const hydrantIcon = L.divIcon({
+// ICONOS DE HIDRANTES SEGÚN SU ESTADO
+const createHydrantIcon = (color) => L.divIcon({
   className: 'hydrant-pin',
-  html: '<span>✚</span>',
-  iconSize: [28, 28],
-  iconAnchor: [14, 14]
+  html: `<span style="
+    background-color: ${color};
+    color: white;
+    width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    border: 2px solid white;
+    box-shadow: 0 1px 5px rgba(0,0,0,0.6);
+    font-size: 17px;
+  ">✚</span>`,
+  iconSize: [32, 32],
+  iconAnchor: [16, 16]
 });
+
+const getHydrantIcon = (status) => {
+  switch (status) {
+    case 'operational':
+      return createHydrantIcon('#22c55e');
+
+    case 'damaged':
+      return createHydrantIcon('#eab308');
+
+    case 'out_of_service':
+      return createHydrantIcon('#ef4444');
+
+    default:
+      return createHydrantIcon('#22c55e');
+  }
+};
+
+// COLOR DE LA BOLITA DEL INVENTARIO
+const getStatusColor = (status) => {
+  switch (status) {
+    case 'operational':
+      return '#22c55e';
+
+    case 'damaged':
+      return '#eab308';
+
+    case 'out_of_service':
+      return '#ef4444';
+
+    default:
+      return '#22c55e';
+  }
+};
 
 // CAPTURA DE CLICS EN EL MAPA
 function ClickCapture({ enabled, onPick }) {
@@ -387,19 +432,27 @@ function App() {
               onPick={setPicked}
             />
 
-            {/* MARCADORES */}
+            {/* MARCADORES CON COLORES DINÁMICOS */}
             {visible.map(x => (
               <Marker
                 key={x.id}
                 position={[x.y, x.x]}
-                icon={hydrantIcon}
+                icon={getHydrantIcon(x.status)}
               >
                 <Popup>
                   <strong>{x.code || 'Hidrante'}</strong>
                   <br />
                   {x.zone}
                   <br />
-                  Estado: {x.status}
+                  Estado: {
+                    x.status === 'operational'
+                      ? 'Operativo'
+                      : x.status === 'damaged'
+                        ? 'Revisión necesaria'
+                        : x.status === 'out_of_service'
+                          ? 'Fuera de servicio'
+                          : x.status
+                  }
                   <br />
                   {x.notes}
                   <br />
@@ -483,11 +536,19 @@ function App() {
                       ? 'Operativo'
                       : x.status === 'damaged'
                         ? 'Revisión necesaria'
-                        : 'Fuera de servicio'}
+                        : x.status === 'out_of_service'
+                          ? 'Fuera de servicio'
+                          : 'Estado desconocido'}
                   </small>
                 </div>
 
-                <span className="dot" />
+                <span
+                  className="dot"
+                  style={{
+                    backgroundColor: getStatusColor(x.status),
+                    boxShadow: `0 0 8px ${getStatusColor(x.status)}`
+                  }}
+                />
               </article>
             ))
           )}
