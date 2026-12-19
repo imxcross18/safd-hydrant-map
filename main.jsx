@@ -1,19 +1,33 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MapContainer, TileLayer, Marker, Popup, useMapEvents } from 'react-leaflet';
+import {
+  MapContainer,
+  TileLayer,
+  Marker,
+  Popup,
+  useMapEvents
+} from 'react-leaflet';
 import L from 'leaflet';
 import { createClient } from '@supabase/supabase-js';
 import 'leaflet/dist/leaflet.css';
 import './style.css';
 
+// SUPABASE
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const db = url && key ? createClient(url, key) : null;
 
+// CONFIGURACIÓN DEL MAPA GTA V
 const bounds = [[0, 0], [8192, 8192]];
 const TILE_URL = 'https://viruxe.github.io/gtav-map-tiles';
 
+// Sistema de coordenadas para las teselas GTA V
+const GTA_CRS = L.extend({}, L.CRS.Simple, {
+  transformation: new L.Transformation(1 / 32, 0, 1 / 32, 0)
+});
+
+// ICONO DE LOS HIDRANTES
 const hydrantIcon = L.divIcon({
   className: 'hydrant-pin',
   html: '<span>✚</span>',
@@ -21,6 +35,7 @@ const hydrantIcon = L.divIcon({
   iconAnchor: [14, 14]
 });
 
+// CAPTURA DE CLICS EN EL MAPA
 function ClickCapture({ enabled, onPick }) {
   useMapEvents({
     click(e) {
@@ -32,6 +47,7 @@ function ClickCapture({ enabled, onPick }) {
       }
     }
   });
+
   return null;
 }
 
@@ -41,12 +57,14 @@ function App() {
   const [adding, setAdding] = useState(false);
   const [picked, setPicked] = useState(null);
   const [mapStyle, setMapStyle] = useState('atlas');
+
   const [form, setForm] = useState({
     code: '',
     zone: '',
     status: 'operational',
     notes: ''
   });
+
   const [notice, setNotice] = useState('');
   const [admin, setAdmin] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -56,6 +74,7 @@ function App() {
 
   const configured = Boolean(db);
 
+  // CARGAR HIDRANTES
   async function load() {
     if (!db) return;
 
@@ -71,6 +90,7 @@ function App() {
     }
   }
 
+  // COMPROBAR PERMISOS DE ADMINISTRADOR
   async function refreshAdmin(session) {
     if (!db || !session?.user) {
       setAdmin(false);
@@ -78,9 +98,11 @@ function App() {
     }
 
     const { data, error } = await db.rpc('is_hydrant_admin');
+
     setAdmin(!error && data === true);
   }
 
+  // INICIALIZACIÓN Y SINCRONIZACIÓN
   useEffect(() => {
     if (!db) return;
 
@@ -113,6 +135,7 @@ function App() {
     };
   }, []);
 
+  // FILTRO DE HIDRANTES
   const visible = useMemo(
     () =>
       items.filter(x =>
@@ -123,6 +146,7 @@ function App() {
     [items, filter]
   );
 
+  // REGISTRAR HIDRANTE
   async function submit(e) {
     e.preventDefault();
 
@@ -158,6 +182,7 @@ function App() {
     load();
   }
 
+  // INICIAR SESIÓN ADMINISTRADOR
   async function login(e) {
     e.preventDefault();
 
@@ -194,12 +219,14 @@ function App() {
     setPassword('');
   }
 
+  // CERRAR SESIÓN
   async function logout() {
     await db.auth.signOut();
     setAdmin(false);
     setNotice('Sesión de administrador cerrada.');
   }
 
+  // ELIMINAR HIDRANTE
   async function remove(id) {
     if (!admin || !window.confirm('¿Eliminar este hidrante?')) return;
 
@@ -217,6 +244,7 @@ function App() {
     load();
   }
 
+  // CAMBIAR ESTADO
   async function changeStatus(id, status) {
     if (!admin) return;
 
@@ -236,12 +264,19 @@ function App() {
 
   return (
     <div className="app">
+
+      {/* CABECERA */}
       <header>
         <div className="brand">
           <div className="crest">✚</div>
+
           <div>
-            <h1>SAFD <span>HYDRANT MAP</span></h1>
-            <small>LOS SANTOS FIRE DEPARTMENT · SAN ANDREAS</small>
+            <h1>
+              SAFD <span>HYDRANT MAP</span>
+            </h1>
+            <small>
+              LOS SANTOS FIRE DEPARTMENT · SAN ANDREAS
+            </small>
           </div>
         </div>
 
@@ -268,6 +303,7 @@ function App() {
         </div>
       </header>
 
+      {/* BARRA DE HERRAMIENTAS */}
       <section className="toolbar">
         <div>
           <b>MAPA OPERATIVO</b>
@@ -298,8 +334,11 @@ function App() {
         </div>
       )}
 
+      {/* MAPA E INVENTARIO */}
       <main>
         <div className="map-wrap">
+
+          {/* SELECTOR DE MAPA */}
           <div className="map-controls">
             <button
               className={mapStyle === 'atlas' ? 'active' : ''}
@@ -323,12 +362,13 @@ function App() {
             </button>
           </div>
 
+          {/* MAPA GTA V */}
           <MapContainer
-            crs={L.CRS.Simple}
+            crs={GTA_CRS}
             bounds={bounds}
-            minZoom={-2}
+            minZoom={0}
             maxZoom={5}
-            zoom={-1}
+            zoom={0}
             maxBounds={bounds}
             maxBoundsViscosity={0.8}
             scrollWheelZoom={true}
@@ -347,6 +387,7 @@ function App() {
               onPick={setPicked}
             />
 
+            {/* MARCADORES */}
             {visible.map(x => (
               <Marker
                 key={x.id}
@@ -367,15 +408,24 @@ function App() {
                     <>
                       <label>
                         Modificar estado
+
                         <select
                           value={x.status}
                           onChange={e =>
                             changeStatus(x.id, e.target.value)
                           }
                         >
-                          <option value="operational">Operativo</option>
-                          <option value="damaged">Revisión necesaria</option>
-                          <option value="out_of_service">Fuera de servicio</option>
+                          <option value="operational">
+                            Operativo
+                          </option>
+
+                          <option value="damaged">
+                            Revisión necesaria
+                          </option>
+
+                          <option value="out_of_service">
+                            Fuera de servicio
+                          </option>
                         </select>
                       </label>
 
@@ -392,6 +442,7 @@ function App() {
           {!configured && (
             <div className="setup-note">
               MAPA EN MODO PREPARACIÓN
+
               <span>
                 Configura las variables de Supabase para activar
                 los registros compartidos.
@@ -400,25 +451,32 @@ function App() {
           )}
         </div>
 
+        {/* INVENTARIO */}
         <aside>
           <div className="panel-title">
             INVENTARIO <span>{visible.length}</span>
           </div>
 
-          <p className="muted">HIDRANTES REGISTRADOS</p>
+          <p className="muted">
+            HIDRANTES REGISTRADOS
+          </p>
 
           {visible.length === 0 ? (
             <div className="empty">
               ✚
+
               <p>Aún no hay hidrantes registrados.</p>
+
               <small>Los registros aparecerán aquí.</small>
             </div>
           ) : (
             visible.map(x => (
               <article className="record" key={x.id}>
                 <div className="record-icon">✚</div>
+
                 <div>
                   <b>{x.code || 'Hidrante sin ID'}</b>
+
                   <small>
                     {x.zone || 'Zona sin especificar'} ·{' '}
                     {x.status === 'operational'
@@ -428,20 +486,32 @@ function App() {
                         : 'Fuera de servicio'}
                   </small>
                 </div>
+
                 <span className="dot" />
               </article>
             ))
           )}
 
+          {/* LEYENDA */}
           <div className="legend">
             <b>ESTADO</b>
-            <p><i className="green" /> Operativo</p>
-            <p><i className="yellow" /> Revisión necesaria</p>
-            <p><i className="red" /> Fuera de servicio</p>
+
+            <p>
+              <i className="green" /> Operativo
+            </p>
+
+            <p>
+              <i className="yellow" /> Revisión necesaria
+            </p>
+
+            <p>
+              <i className="red" /> Fuera de servicio
+            </p>
           </div>
         </aside>
       </main>
 
+      {/* MODAL NUEVO HIDRANTE */}
       {picked && adding && (
         <div className="modal-back">
           <form className="modal" onSubmit={submit}>
@@ -454,10 +524,14 @@ function App() {
             </button>
 
             <h2>NUEVO HIDRANTE</h2>
-            <p className="muted">Punto seleccionado en el mapa.</p>
+
+            <p className="muted">
+              Punto seleccionado en el mapa.
+            </p>
 
             <label>
               Identificador
+
               <input
                 required
                 value={form.code}
@@ -470,6 +544,7 @@ function App() {
 
             <label>
               Zona / distrito
+
               <input
                 required
                 value={form.zone}
@@ -482,20 +557,30 @@ function App() {
 
             <label>
               Estado
+
               <select
                 value={form.status}
                 onChange={e =>
                   setForm({ ...form, status: e.target.value })
                 }
               >
-                <option value="operational">Operativo</option>
-                <option value="damaged">Revisión necesaria</option>
-                <option value="out_of_service">Fuera de servicio</option>
+                <option value="operational">
+                  Operativo
+                </option>
+
+                <option value="damaged">
+                  Revisión necesaria
+                </option>
+
+                <option value="out_of_service">
+                  Fuera de servicio
+                </option>
               </select>
             </label>
 
             <label>
               Observaciones
+
               <textarea
                 value={form.notes}
                 onChange={e =>
@@ -511,6 +596,7 @@ function App() {
         </div>
       )}
 
+      {/* MODAL ADMINISTRACIÓN */}
       {adminOpen && (
         <div className="modal-back">
           <form className="modal" onSubmit={login}>
@@ -523,12 +609,14 @@ function App() {
             </button>
 
             <h2>ACCESO DE ADMINISTRACIÓN</h2>
+
             <p className="muted">
               Inicia sesión con una cuenta autorizada por SAFD.
             </p>
 
             <label>
               Correo electrónico
+
               <input
                 type="email"
                 autoComplete="username"
@@ -540,6 +628,7 @@ function App() {
 
             <label>
               Contraseña
+
               <input
                 type="password"
                 autoComplete="current-password"
@@ -556,12 +645,14 @@ function App() {
         </div>
       )}
 
+      {/* NOTIFICACIONES */}
       {notice && (
         <button className="toast" onClick={() => setNotice('')}>
           {notice}　×
         </button>
       )}
 
+      {/* PIE DE PÁGINA */}
       <footer>
         SAFD HYDRANT MAP
         <span>COMMUNITY RESOURCE · SAN ANDREAS</span>
