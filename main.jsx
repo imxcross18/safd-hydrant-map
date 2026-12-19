@@ -131,6 +131,8 @@ function App() {
   const [membersList, setMembersList] = useState([]);
   const [membersLoading, setMembersLoading] = useState(false);
   const [membersError, setMembersError] = useState('');
+  const [memberDrafts, setMemberDrafts] = useState({});
+  const [savingMemberId, setSavingMemberId] = useState(null);
   const [newMember, setNewMember] = useState({
     full_name: '',
     password: '',
@@ -374,6 +376,7 @@ function App() {
     setMembersOpen(false);
     setMembersList([]);
     setMembersError('');
+    setMemberDrafts({});
 
     setNotice('Sesión cerrada correctamente.');
   }
@@ -404,6 +407,9 @@ function App() {
       }
 
       setMembersList(result.members);
+      setMemberDrafts(Object.fromEntries(result.members.map(person => [
+        person.user_id, { rank: person.rank, active: person.active }
+      ])));
     } catch (error) {
       setMembersError(error.message || 'Error al consultar los miembros.');
     } finally {
@@ -414,6 +420,63 @@ function App() {
   function openMembers() {
     setMembersOpen(true);
     loadMembers();
+  }
+
+  // GUARDAR RANGO O ESTADO DE UN MIEMBRO
+  async function saveMember(person) {
+    if (!db || !admin || savingMemberId || busy) return;
+    if (person.user_id === session?.user?.id) {
+      setNotice('No puedes modificar tu propia cuenta.');
+      return;
+    }
+
+    const draft = memberDrafts[person.user_id];
+    if (!draft) return;
+    if (draft.rank === person.rank && draft.active === person.active) return;
+
+    if (!window.confirm(`¿Guardar los cambios de ${person.full_name}?`)) return;
+
+    setSavingMemberId(person.user_id);
+    try {
+      const { data: sessionData } = await db.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error('Debes iniciar sesión de nuevo.');
+
+      const response = await fetch(`${url}/functions/v1/update-safd-member`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: key,
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          user_id: person.user_id,
+          rank: draft.rank,
+          active: draft.active
+        })
+      });
+
+      const result = await response.json();
+      if (!response.ok || !result.success || !result.member) {
+        throw new Error(result.error || 'No se pudo actualizar el miembro.');
+      }
+
+      setMembersList(previous => previous.map(item =>
+        item.user_id === person.user_id ? result.member : item
+      ));
+      setMemberDrafts(previous => ({
+        ...previous,
+        [person.user_id]: {
+          rank: result.member.rank,
+          active: result.member.active
+        }
+      }));
+      setNotice(`Cambios guardados para ${person.full_name}.`);
+    } catch (error) {
+      setNotice(error.message || 'Error al actualizar el miembro.');
+    } finally {
+      setSavingMemberId(null);
+    }
   }
 
   // CREAR MIEMBRO SAFD
@@ -962,17 +1025,64 @@ function App() {
             )}
 
             <div style={{ display: 'grid', gap: 8, marginBottom: 24 }}>
-              {membersList.map(person => (
-                <div key={person.user_id} style={{ border: '1px solid #7775', borderRadius: 8, padding: 12, display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{person.full_name}</div>
-                    <small className="muted">{person.rank}</small>
+              {membersList.map(person => {
+                const draft = memberDrafts[person.user_id] || {
+                  rank: person.rank,
+                  active: person.active
+                };
+                const isSelf = person.user_id === session?.user?.id;
+                const changed = draft.rank !== person.rank || draft.active !== person.active;
+                const saving = savingMemberId === person.user_id;
+                return (
+                  <div key={person.user_id} style={{ border: '1px solid #7775', borderRadius: 8, padding: 12, display: 'grid', gap: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+                      <div style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
+                        {person.full_name}{isSelf ? ' (tu cuenta)' : ''}
+                      </div>
+                      <span style={{ color: person.active ? '#22c55e' : '#ef4444', whiteSpace: 'nowrap', fontSize: 13 }}>
+                        {person.active ? '● Activo' : '● Inactivo'}
+                      </span>
+                    </div>
+                    <label style={{ display: 'grid', gap: 5 }}>
+                      Rango
+                      <select
+                        value={draft.rank}
+                        disabled={isSelf || Boolean(savingMemberId) || membersLoading}
+                        onChange={e => setMemberDrafts(previous => ({
+                          ...previous,
+                          [person.user_id]: { ...draft, rank: e.target.value }
+                        }))}
+                      >
+                        {RANKS.map(rank => <option key={rank} value={rank}>{rank}</option>)}
+                      </select>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input
+                        type="checkbox"
+                        checked={draft.active}
+                        disabled={isSelf || Boolean(savingMemberId) || membersLoading}
+                        onChange={e => setMemberDrafts(previous => ({
+                          ...previous,
+                          [person.user_id]: { ...draft, active: e.target.checked }
+                        }))}
+                        style={{ width: 'auto', margin: 0 }}
+                      />
+                      Cuenta activa
+                    </label>
+                    {!isSelf && (
+                      <button
+                        type="button"
+                        className="admin-btn"
+                        disabled={!changed || Boolean(savingMemberId) || membersLoading || busy}
+                        onClick={() => saveMember(person)}
+                      >
+                        {saving ? 'Guardando…' : 'Guardar cambios'}
+                      </button>
+                    )}
+                    {isSelf && <small className="muted">No puedes modificar tu propia cuenta.</small>}
                   </div>
-                  <span style={{ color: person.active ? '#22c55e' : '#ef4444', whiteSpace: 'nowrap', fontSize: 13 }}>
-                    {person.active ? '● Activo' : '● Inactivo'}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <form onSubmit={createMember}>
