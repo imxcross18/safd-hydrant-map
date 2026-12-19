@@ -40,6 +40,20 @@ const RANKS = [
   'Jefe de Distrito'
 ];
 
+// COLORES DE IDENTIFICACIÓN POR RANGO
+const RANK_COLORS = {
+  'Bombero': '#64748b',
+  'Bombero paramédico': '#0891b2',
+  'Bombero Senior': '#2563eb',
+  'Bombero Especialista': '#0d9488',
+  'Ingeniero': '#ca8a04',
+  'Sargento': '#ea580c',
+  'Teniente': '#dc2626',
+  'Capitán': '#be185d',
+  'Jefe de Batallón': '#7c3aed',
+  'Jefe de Distrito': '#6d28d9'
+};
+
 const STATUS = {
   operational: 'Operativo',
   damaged: 'Revisión necesaria',
@@ -715,13 +729,47 @@ function App() {
           <small>LOS SANTOS & BLAINE COUNTY</small>
 
           {session && authReady && (
-            <small>
-              {member
-                ? ` · ${member.full_name} · ${member.rank}${admin ? ' · Administrador' : ''}`
-                : admin
-                  ? ' · Administrador principal'
-                  : ' · Sin permisos'}
-            </small>
+            <div style={{
+              display: 'flex', alignItems: 'center', gap: 12,
+              marginTop: 14, padding: '12px 14px',
+              background: '#17242e', border: '1px solid #334653',
+              borderRadius: 10, maxWidth: '100%', boxSizing: 'border-box'
+            }}>
+              <div aria-hidden="true" style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                width: 46, height: 46, flexShrink: 0,
+                borderRadius: 9, background: '#263846',
+                color: '#e2e8f0', fontSize: 24
+              }}>✚</div>
+              <div style={{ minWidth: 0, display: 'grid', gap: 7 }}>
+                <div style={{
+                  fontSize: 19, lineHeight: 1.2, fontWeight: 700,
+                  color: '#fff', overflowWrap: 'anywhere'
+                }}>
+                  {member?.full_name || (admin ? 'Administrador principal' : 'Usuario SAFD')}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                  <span style={{
+                    display: 'inline-block', padding: '5px 9px',
+                    borderRadius: 5, background: RANK_COLORS[member?.rank] || '#475569',
+                    color: '#fff', fontSize: 11, fontWeight: 700,
+                    letterSpacing: '.045em', lineHeight: 1.2
+                  }}>
+                    {(member?.rank || 'ADMINISTRADOR PRINCIPAL').toUpperCase()}
+                  </span>
+                  {admin && member && (
+                    <span style={{ fontSize: 12, color: '#c4b5fd' }}>Administrador</span>
+                  )}
+                  {member?.active && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5,
+                      color: '#a6b5c3', fontSize: 12 }}>
+                      <span aria-hidden="true" style={{ color: '#22c55e' }}>●</span>
+                      Cuenta activa
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
           )}
         </div>
 
