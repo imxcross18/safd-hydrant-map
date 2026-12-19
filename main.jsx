@@ -144,7 +144,6 @@ function App() {
   const [historyRows, setHistoryRows] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
-  const canViewHistory = Boolean(session && authReady && canEdit);
 
   // CONTRASEÑA
   const [passwordOpen, setPasswordOpen] = useState(false);
@@ -154,6 +153,7 @@ function App() {
   const canEdit = Boolean(
     session && (admin || (member && member.active))
   );
+  const canViewHistory = Boolean(session && authReady && canEdit);
 
   // CARGAR HIDRANTES
   async function load() {
