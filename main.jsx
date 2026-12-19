@@ -18,69 +18,72 @@ const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const db = url && key ? createClient(url, key) : null;
 
-// CONFIGURACIÓN DEL MAPA GTA V
+// CONFIGURACIÓN MAPA GTA V
 const bounds = [[0, 0], [8192, 8192]];
 const TILE_URL = 'https://viruxe.github.io/gtav-map-tiles';
 
-// SISTEMA DE COORDENADAS GTA V
 const GTA_CRS = L.extend({}, L.CRS.Simple, {
   transformation: new L.Transformation(1 / 32, 0, 1 / 32, 0)
 });
 
-// ICONOS DE HIDRANTES SEGÚN SU ESTADO
-const createHydrantIcon = (color) => L.divIcon({
+// RANGOS OFICIALES SAFD
+const RANKS = [
+  'Bombero',
+  'Bombero paramédico',
+  'Bombero Senior',
+  'Bombero Especialista',
+  'Ingeniero',
+  'Sargento',
+  'Teniente',
+  'Capitán',
+  'Jefe de Batallón',
+  'Jefe de Distrito'
+];
+
+const STATUS = {
+  operational: 'Operativo',
+  damaged: 'Revisión necesaria',
+  out_of_service: 'Fuera de servicio'
+};
+
+const STATUS_COLORS = {
+  operational: '#22c55e',
+  damaged: '#eab308',
+  out_of_service: '#ef4444'
+};
+
+const getStatusColor = status =>
+  STATUS_COLORS[status] || STATUS_COLORS.operational;
+
+const createHydrantIcon = color => L.divIcon({
   className: 'hydrant-pin',
   html: `<span style="
-    background-color: ${color};
-    color: white;
-    width: 28px;
-    height: 28px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 50%;
-    border: 2px solid white;
-    box-shadow: 0 1px 5px rgba(0,0,0,0.6);
-    font-size: 17px;
+    background-color:${color};
+    color:white;
+    width:28px;
+    height:28px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    border-radius:50%;
+    border:2px solid white;
+    box-shadow:0 1px 5px rgba(0,0,0,.6);
+    font-size:17px;
   ">✚</span>`,
   iconSize: [32, 32],
   iconAnchor: [16, 16]
 });
 
-const getHydrantIcon = (status) => {
-  switch (status) {
-    case 'operational':
-      return createHydrantIcon('#22c55e');
+const ICONS = Object.fromEntries(
+  Object.entries(STATUS_COLORS).map(([status, color]) => [
+    status,
+    createHydrantIcon(color)
+  ])
+);
 
-    case 'damaged':
-      return createHydrantIcon('#eab308');
+const getHydrantIcon = status =>
+  ICONS[status] || ICONS.operational;
 
-    case 'out_of_service':
-      return createHydrantIcon('#ef4444');
-
-    default:
-      return createHydrantIcon('#22c55e');
-  }
-};
-
-// COLOR DE LA BOLITA DEL INVENTARIO
-const getStatusColor = (status) => {
-  switch (status) {
-    case 'operational':
-      return '#22c55e';
-
-    case 'damaged':
-      return '#eab308';
-
-    case 'out_of_service':
-      return '#ef4444';
-
-    default:
-      return '#22c55e';
-  }
-};
-
-// CAPTURA DE CLICS EN EL MAPA
 function ClickCapture({ enabled, onPick }) {
   useMapEvents({
     click(e) {
@@ -111,13 +114,34 @@ function App() {
   });
 
   const [notice, setNotice] = useState('');
-  const [admin, setAdmin] = useState(false);
-  const [adminOpen, setAdminOpen] = useState(false);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // AUTENTICACIÓN
+  const [session, setSession] = useState(null);
+  const [admin, setAdmin] = useState(false);
+  const [member, setMember] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [loginName, setLoginName] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+
+  // GESTIÓN DE USUARIOS
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [newMember, setNewMember] = useState({
+    full_name: '',
+    password: '',
+    rank: 'Bombero'
+  });
+
+  // CONTRASEÑA
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+
   const configured = Boolean(db);
+  const canEdit = Boolean(
+    session && (admin || (member && member.active))
+  );
 
   // CARGAR HIDRANTES
   async function load() {
@@ -135,31 +159,59 @@ function App() {
     }
   }
 
-  // COMPROBAR PERMISOS DE ADMINISTRADOR
-  async function refreshAdmin(session) {
-    if (!db || !session?.user) {
+  // COMPROBAR PERMISOS
+  async function refreshPermissions(currentSession) {
+    if (!db || !currentSession?.user) {
       setAdmin(false);
+      setMember(null);
+      setAuthReady(true);
       return;
     }
 
-    const { data, error } = await db.rpc('is_hydrant_admin');
+    const userId = currentSession.user.id;
 
-    setAdmin(!error && data === true);
+    const [adminResult, memberResult] = await Promise.all([
+      db.rpc('is_hydrant_admin'),
+      db.from('hydrant_members')
+        .select('full_name, rank, active')
+        .eq('user_id', userId)
+        .maybeSingle()
+    ]);
+
+    setAdmin(
+      !adminResult.error && adminResult.data === true
+    );
+
+    setMember(
+      !memberResult.error ? memberResult.data : null
+    );
+
+    setAuthReady(true);
   }
 
-  // INICIALIZACIÓN Y SINCRONIZACIÓN
+  // INICIALIZACIÓN
   useEffect(() => {
-    if (!db) return;
+    if (!db) {
+      setAuthReady(true);
+      return;
+    }
 
     load();
 
-    db.auth.getSession().then(({ data }) =>
-      refreshAdmin(data.session)
-    );
+    db.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      refreshPermissions(data.session);
+    });
 
-    const { data: authListener } = db.auth.onAuthStateChange(
-      (_event, session) => refreshAdmin(session)
-    );
+    const { data: authListener } =
+      db.auth.onAuthStateChange((_event, currentSession) => {
+        setSession(currentSession);
+
+        // Evitar consultas Supabase dentro del callback de Auth
+        setTimeout(() => {
+          refreshPermissions(currentSession);
+        }, 0);
+      });
 
     const channel = db
       .channel('hydrants-live')
@@ -180,14 +232,20 @@ function App() {
     };
   }, []);
 
-  // FILTRO DE HIDRANTES
-  const visible = useMemo(
-    () =>
-      items.filter(x =>
-        `${x.code || ''} ${x.zone || ''} ${x.status || ''} ${x.notes || ''}`
-          .toLowerCase()
-          .includes(filter.toLowerCase())
-      ),
+  useEffect(() => {
+    if (!canEdit) {
+      setAdding(false);
+      setPicked(null);
+    }
+  }, [canEdit]);
+
+  // FILTRAR HIDRANTES
+  const visible = useMemo(() =>
+    items.filter(x =>
+      `${x.code || ''} ${x.zone || ''} ${x.status || ''} ${x.notes || ''}`
+        .toLowerCase()
+        .includes(filter.toLowerCase())
+    ),
     [items, filter]
   );
 
@@ -195,7 +253,7 @@ function App() {
   async function submit(e) {
     e.preventDefault();
 
-    if (!picked || !db) return;
+    if (!db || !canEdit || !picked || busy) return;
 
     setBusy(true);
 
@@ -227,53 +285,185 @@ function App() {
     load();
   }
 
-  // INICIAR SESIÓN ADMINISTRADOR
+  // INICIO DE SESIÓN
   async function login(e) {
     e.preventDefault();
 
-    if (!db) return;
+    if (!db || busy) return;
 
     setBusy(true);
 
-    const { error } = await db.auth.signInWithPassword({
-      email,
-      password
+    try {
+      const username = loginName.trim().replace(/\s+/g, ' ');
+
+      // Compatibilidad con la cuenta administrativa existente,
+      // que utiliza correo electrónico.
+      if (username.includes('@')) {
+        const { error } = await db.auth.signInWithPassword({
+          email: username,
+          password: loginPassword
+        });
+
+        if (error) throw error;
+      } else {
+        const response = await fetch(
+          `${url}/functions/v1/login-safd-member`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: key
+            },
+            body: JSON.stringify({
+              full_name: username,
+              password: loginPassword
+            })
+          }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+          throw new Error(
+            result.error || 'No se pudo iniciar sesión'
+          );
+        }
+
+        const { error } = await db.auth.setSession({
+          access_token: result.access_token,
+          refresh_token: result.refresh_token
+        });
+
+        if (error) throw error;
+      }
+
+      const { data } = await db.auth.getSession();
+
+      setSession(data.session);
+      await refreshPermissions(data.session);
+
+      setLoginPassword('');
+      setLoginOpen(false);
+      setNotice('Sesión iniciada correctamente.');
+    } catch (error) {
+      setNotice(error.message || 'Error al iniciar sesión.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // CERRAR SESIÓN
+  async function logout() {
+    if (!db) return;
+
+    const { error } = await db.auth.signOut();
+
+    if (error) {
+      setNotice(error.message);
+      return;
+    }
+
+    setSession(null);
+    setAdmin(false);
+    setMember(null);
+    setAdding(false);
+    setPicked(null);
+    setMembersOpen(false);
+
+    setNotice('Sesión cerrada correctamente.');
+  }
+
+  // CREAR MIEMBRO SAFD
+  async function createMember(e) {
+    e.preventDefault();
+
+    if (!db || !admin || busy) return;
+
+    setBusy(true);
+
+    try {
+      const { data: sessionData } =
+        await db.auth.getSession();
+
+      const token = sessionData.session?.access_token;
+
+      if (!token) {
+        throw new Error('Debes iniciar sesión de nuevo.');
+      }
+
+      const response = await fetch(
+        `${url}/functions/v1/create-safd-member`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: key,
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify(newMember)
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.error || 'No se pudo crear el miembro'
+        );
+      }
+
+      setNotice(
+        `Miembro ${result.full_name} creado correctamente.`
+      );
+
+      setNewMember({
+        full_name: '',
+        password: '',
+        rank: 'Bombero'
+      });
+
+      setMembersOpen(false);
+    } catch (error) {
+      setNotice(error.message || 'Error creando miembro.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // CAMBIAR CONTRASEÑA
+  async function changePassword(e) {
+    e.preventDefault();
+
+    if (!db || !session || busy) return;
+
+    if (newPassword.length < 12) {
+      setNotice('La contraseña debe tener al menos 12 caracteres.');
+      return;
+    }
+
+    setBusy(true);
+
+    const { error } = await db.auth.updateUser({
+      password: newPassword
     });
 
     setBusy(false);
 
     if (error) {
-      setNotice(`No se pudo iniciar sesión: ${error.message}`);
+      setNotice(`No se pudo cambiar la contraseña: ${error.message}`);
       return;
     }
 
-    const { data: isAdmin, error: roleError } =
-      await db.rpc('is_hydrant_admin');
-
-    setAdmin(!roleError && isAdmin === true);
-
-    if (!roleError && isAdmin === true) {
-      setAdminOpen(false);
-      setNotice('Sesión de administrador iniciada.');
-    } else {
-      setNotice(
-        'La cuenta ha iniciado sesión, pero no tiene permisos de administrador.'
-      );
-    }
-
-    setPassword('');
-  }
-
-  // CERRAR SESIÓN
-  async function logout() {
-    await db.auth.signOut();
-    setAdmin(false);
-    setNotice('Sesión de administrador cerrada.');
+    setNewPassword('');
+    setPasswordOpen(false);
+    setNotice('Contraseña actualizada correctamente.');
   }
 
   // ELIMINAR HIDRANTE
   async function remove(id) {
-    if (!admin || !window.confirm('¿Eliminar este hidrante?')) return;
+    if (!db || !admin || !session) return;
+
+    if (!window.confirm('¿Eliminar este hidrante?')) return;
 
     const { error } = await db
       .from('hydrants')
@@ -289,9 +479,9 @@ function App() {
     load();
   }
 
-  // CAMBIAR ESTADO
+  // MODIFICAR ESTADO
   async function changeStatus(id, status) {
-    if (!admin) return;
+    if (!db || !canEdit) return;
 
     const { error } = await db
       .from('hydrants')
@@ -319,6 +509,7 @@ function App() {
             <h1>
               SAFD <span>HYDRANT MAP</span>
             </h1>
+
             <small>
               LOS SANTOS FIRE DEPARTMENT · SAN ANDREAS
             </small>
@@ -333,16 +524,37 @@ function App() {
               : 'FALTA CONFIGURACIÓN'}
           </span>
 
-          {admin ? (
-            <button className="admin-btn" onClick={logout}>
-              CERRAR SESIÓN ADMIN
-            </button>
+          {session && authReady ? (
+            <>
+              <button
+                className="admin-btn"
+                onClick={() => setPasswordOpen(true)}
+              >
+                CAMBIAR CONTRASEÑA
+              </button>
+
+              {admin && (
+                <button
+                  className="admin-btn"
+                  onClick={() => setMembersOpen(true)}
+                >
+                  GESTIONAR MIEMBROS
+                </button>
+              )}
+
+              <button
+                className="admin-btn"
+                onClick={logout}
+              >
+                CERRAR SESIÓN
+              </button>
+            </>
           ) : (
             <button
               className="admin-btn"
-              onClick={() => setAdminOpen(true)}
+              onClick={() => setLoginOpen(true)}
             >
-              ADMINISTRACIÓN
+              INICIAR SESIÓN
             </button>
           )}
         </div>
@@ -353,6 +565,16 @@ function App() {
         <div>
           <b>MAPA OPERATIVO</b>
           <small>LOS SANTOS & BLAINE COUNTY</small>
+
+          {session && authReady && (
+            <small>
+              {admin
+                ? ' · ADMINISTRADOR'
+                : member
+                  ? ` · ${member.full_name} · ${member.rank}`
+                  : ' · SIN PERMISOS'}
+            </small>
+          )}
         </div>
 
         <input
@@ -361,18 +583,20 @@ function App() {
           placeholder="Buscar por ID, zona o estado…"
         />
 
-        <button
-          className={adding ? 'cancel' : 'add'}
-          onClick={() => {
-            setAdding(!adding);
-            setPicked(null);
-          }}
-        >
-          {adding ? 'Cancelar' : '＋ Añadir hidrante'}
-        </button>
+        {canEdit && authReady && (
+          <button
+            className={adding ? 'cancel' : 'add'}
+            onClick={() => {
+              setAdding(!adding);
+              setPicked(null);
+            }}
+          >
+            {adding ? 'Cancelar' : '＋ Añadir hidrante'}
+          </button>
+        )}
       </section>
 
-      {adding && (
+      {adding && canEdit && (
         <div className="instruction">
           Haz clic en el mapa para señalar la ubicación del hidrante.
           Después completa su ficha.
@@ -383,7 +607,6 @@ function App() {
       <main>
         <div className="map-wrap">
 
-          {/* SELECTOR DE MAPA */}
           <div className="map-controls">
             <button
               className={mapStyle === 'atlas' ? 'active' : ''}
@@ -407,7 +630,6 @@ function App() {
             </button>
           </div>
 
-          {/* MAPA GTA V */}
           <MapContainer
             crs={GTA_CRS}
             bounds={bounds}
@@ -428,11 +650,10 @@ function App() {
             />
 
             <ClickCapture
-              enabled={adding}
+              enabled={adding && canEdit}
               onPick={setPicked}
             />
 
-            {/* MARCADORES CON COLORES DINÁMICOS */}
             {visible.map(x => (
               <Marker
                 key={x.id}
@@ -444,48 +665,36 @@ function App() {
                   <br />
                   {x.zone}
                   <br />
-                  Estado: {
-                    x.status === 'operational'
-                      ? 'Operativo'
-                      : x.status === 'damaged'
-                        ? 'Revisión necesaria'
-                        : x.status === 'out_of_service'
-                          ? 'Fuera de servicio'
-                          : x.status
-                  }
+                  Estado: {STATUS[x.status] || x.status}
                   <br />
                   {x.notes}
                   <br />
 
+                  {canEdit && (
+                    <label>
+                      Modificar estado
+
+                      <select
+                        value={x.status}
+                        onChange={e =>
+                          changeStatus(x.id, e.target.value)
+                        }
+                      >
+                        {Object.entries(STATUS).map(
+                          ([value, label]) => (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          )
+                        )}
+                      </select>
+                    </label>
+                  )}
+
                   {admin && (
-                    <>
-                      <label>
-                        Modificar estado
-
-                        <select
-                          value={x.status}
-                          onChange={e =>
-                            changeStatus(x.id, e.target.value)
-                          }
-                        >
-                          <option value="operational">
-                            Operativo
-                          </option>
-
-                          <option value="damaged">
-                            Revisión necesaria
-                          </option>
-
-                          <option value="out_of_service">
-                            Fuera de servicio
-                          </option>
-                        </select>
-                      </label>
-
-                      <button onClick={() => remove(x.id)}>
-                        Eliminar registro
-                      </button>
-                    </>
+                    <button onClick={() => remove(x.id)}>
+                      Eliminar registro
+                    </button>
                   )}
                 </Popup>
               </Marker>
@@ -495,10 +704,8 @@ function App() {
           {!configured && (
             <div className="setup-note">
               MAPA EN MODO PREPARACIÓN
-
               <span>
-                Configura las variables de Supabase para activar
-                los registros compartidos.
+                Configura las variables de Supabase.
               </span>
             </div>
           )}
@@ -517,9 +724,7 @@ function App() {
           {visible.length === 0 ? (
             <div className="empty">
               ✚
-
               <p>Aún no hay hidrantes registrados.</p>
-
               <small>Los registros aparecerán aquí.</small>
             </div>
           ) : (
@@ -532,13 +737,7 @@ function App() {
 
                   <small>
                     {x.zone || 'Zona sin especificar'} ·{' '}
-                    {x.status === 'operational'
-                      ? 'Operativo'
-                      : x.status === 'damaged'
-                        ? 'Revisión necesaria'
-                        : x.status === 'out_of_service'
-                          ? 'Fuera de servicio'
-                          : 'Estado desconocido'}
+                    {STATUS[x.status] || 'Estado desconocido'}
                   </small>
                 </div>
 
@@ -553,27 +752,17 @@ function App() {
             ))
           )}
 
-          {/* LEYENDA */}
           <div className="legend">
             <b>ESTADO</b>
-
-            <p>
-              <i className="green" /> Operativo
-            </p>
-
-            <p>
-              <i className="yellow" /> Revisión necesaria
-            </p>
-
-            <p>
-              <i className="red" /> Fuera de servicio
-            </p>
+            <p><i className="green" /> Operativo</p>
+            <p><i className="yellow" /> Revisión necesaria</p>
+            <p><i className="red" /> Fuera de servicio</p>
           </div>
         </aside>
       </main>
 
       {/* MODAL NUEVO HIDRANTE */}
-      {picked && adding && (
+      {picked && adding && canEdit && (
         <div className="modal-back">
           <form className="modal" onSubmit={submit}>
             <button
@@ -592,7 +781,6 @@ function App() {
 
             <label>
               Identificador
-
               <input
                 required
                 value={form.code}
@@ -605,7 +793,6 @@ function App() {
 
             <label>
               Zona / distrito
-
               <input
                 required
                 value={form.zone}
@@ -618,30 +805,22 @@ function App() {
 
             <label>
               Estado
-
               <select
                 value={form.status}
                 onChange={e =>
                   setForm({ ...form, status: e.target.value })
                 }
               >
-                <option value="operational">
-                  Operativo
-                </option>
-
-                <option value="damaged">
-                  Revisión necesaria
-                </option>
-
-                <option value="out_of_service">
-                  Fuera de servicio
-                </option>
+                {Object.entries(STATUS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
               </select>
             </label>
 
             <label>
               Observaciones
-
               <textarea
                 value={form.notes}
                 onChange={e =>
@@ -657,44 +836,42 @@ function App() {
         </div>
       )}
 
-      {/* MODAL ADMINISTRACIÓN */}
-      {adminOpen && (
+      {/* MODAL INICIO DE SESIÓN */}
+      {loginOpen && (
         <div className="modal-back">
           <form className="modal" onSubmit={login}>
             <button
               type="button"
               className="x"
-              onClick={() => setAdminOpen(false)}
+              onClick={() => setLoginOpen(false)}
             >
               ×
             </button>
 
-            <h2>ACCESO DE ADMINISTRACIÓN</h2>
+            <h2>ACCESO SAFD</h2>
 
             <p className="muted">
-              Inicia sesión con una cuenta autorizada por SAFD.
+              Acceso exclusivo para personal autorizado.
             </p>
 
             <label>
-              Correo electrónico
-
+              Nombre completo
               <input
-                type="email"
+                value={loginName}
+                onChange={e => setLoginName(e.target.value)}
+                placeholder="Ej. John Smith"
                 autoComplete="username"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
                 required
               />
             </label>
 
             <label>
               Contraseña
-
               <input
                 type="password"
+                value={loginPassword}
+                onChange={e => setLoginPassword(e.target.value)}
                 autoComplete="current-password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
                 required
               />
             </label>
@@ -702,18 +879,139 @@ function App() {
             <button className="add full" disabled={busy}>
               {busy ? 'Accediendo…' : 'Iniciar sesión'}
             </button>
+
+            <p className="muted">
+              La cuenta de administrador existente puede seguir
+              accediendo con su correo electrónico.
+            </p>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL CREAR MIEMBROS */}
+      {membersOpen && admin && (
+        <div className="modal-back">
+          <form className="modal" onSubmit={createMember}>
+            <button
+              type="button"
+              className="x"
+              onClick={() => setMembersOpen(false)}
+            >
+              ×
+            </button>
+
+            <h2>GESTIÓN DE MIEMBROS SAFD</h2>
+
+            <p className="muted">
+              Crear una nueva cuenta de bombero.
+            </p>
+
+            <label>
+              Nombre completo
+              <input
+                required
+                value={newMember.full_name}
+                onChange={e =>
+                  setNewMember({
+                    ...newMember,
+                    full_name: e.target.value
+                  })
+                }
+                placeholder="Ej. John Smith"
+              />
+            </label>
+
+            <label>
+              Rango
+              <select
+                value={newMember.rank}
+                onChange={e =>
+                  setNewMember({
+                    ...newMember,
+                    rank: e.target.value
+                  })
+                }
+              >
+                {RANKS.map(rank => (
+                  <option key={rank} value={rank}>
+                    {rank}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label>
+              Contraseña inicial
+              <input
+                type="password"
+                required
+                minLength={12}
+                autoComplete="new-password"
+                value={newMember.password}
+                onChange={e =>
+                  setNewMember({
+                    ...newMember,
+                    password: e.target.value
+                  })
+                }
+                placeholder="Mínimo 12 caracteres"
+              />
+            </label>
+
+            <button className="add full" disabled={busy}>
+              {busy ? 'Creando…' : 'Crear miembro SAFD'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL CAMBIAR CONTRASEÑA */}
+      {passwordOpen && session && (
+        <div className="modal-back">
+          <form className="modal" onSubmit={changePassword}>
+            <button
+              type="button"
+              className="x"
+              onClick={() => setPasswordOpen(false)}
+            >
+              ×
+            </button>
+
+            <h2>CAMBIAR CONTRASEÑA</h2>
+
+            <p className="muted">
+              Introduce tu nueva contraseña.
+            </p>
+
+            <label>
+              Nueva contraseña
+              <input
+                type="password"
+                required
+                minLength={12}
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={e => setNewPassword(e.target.value)}
+              />
+            </label>
+
+            <button className="add full" disabled={busy}>
+              {busy ? 'Actualizando…' : 'Guardar contraseña'}
+            </button>
           </form>
         </div>
       )}
 
       {/* NOTIFICACIONES */}
       {notice && (
-        <button className="toast" onClick={() => setNotice('')}>
+        <button
+          className="toast"
+          onClick={() => setNotice('')}
+        >
           {notice}　×
         </button>
       )}
 
-      {/* PIE DE PÁGINA */}
       <footer>
         SAFD HYDRANT MAP
         <span>COMMUNITY RESOURCE · SAN ANDREAS</span>
