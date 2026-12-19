@@ -724,35 +724,40 @@ function App() {
 
       {/* BARRA DE HERRAMIENTAS */}
       <section className="toolbar">
-        <div>
-          <b>MAPA OPERATIVO</b>
-          <small>LOS SANTOS & BLAINE COUNTY</small>
+        <div style={{
+          display: 'flex', alignItems: 'center', flexWrap: 'wrap',
+          gap: '10px 24px', minWidth: 0
+        }}>
+          <div style={{ display: 'grid', gap: 3, flexShrink: 0 }}>
+            <b>MAPA OPERATIVO</b>
+            <small>LOS SANTOS & BLAINE COUNTY</small>
+          </div>
 
           {session && authReady && (
             <div style={{
-              display: 'flex', alignItems: 'center', gap: 12,
-              marginTop: 14, padding: '12px 14px',
+              display: 'flex', alignItems: 'center', gap: 10,
+              padding: '7px 12px',
               background: '#17242e', border: '1px solid #334653',
-              borderRadius: 10, maxWidth: '100%', boxSizing: 'border-box'
+              borderRadius: 10, maxWidth: '100%', boxSizing: 'border-box', minHeight: 48
             }}>
               <div aria-hidden="true" style={{
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                width: 46, height: 46, flexShrink: 0,
+                width: 34, height: 34, flexShrink: 0,
                 borderRadius: 9, background: '#263846',
-                color: '#e2e8f0', fontSize: 24
+                color: '#e2e8f0', fontSize: 19
               }}>✚</div>
-              <div style={{ minWidth: 0, display: 'grid', gap: 7 }}>
+              <div style={{ minWidth: 0, display: 'grid', gap: 3 }}>
                 <div style={{
-                  fontSize: 19, lineHeight: 1.2, fontWeight: 700,
+                  fontSize: 16, lineHeight: 1.2, fontWeight: 700,
                   color: '#fff', overflowWrap: 'anywhere'
                 }}>
                   {member?.full_name || (admin ? 'Administrador principal' : 'Usuario SAFD')}
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                   <span style={{
-                    display: 'inline-block', padding: '5px 9px',
+                    display: 'inline-block', padding: '3px 7px',
                     borderRadius: 5, background: RANK_COLORS[member?.rank] || '#475569',
-                    color: '#fff', fontSize: 11, fontWeight: 700,
+                    color: '#fff', fontSize: 10, fontWeight: 700,
                     letterSpacing: '.045em', lineHeight: 1.2
                   }}>
                     {(member?.rank || 'ADMINISTRADOR PRINCIPAL').toUpperCase()}
