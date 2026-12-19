@@ -139,6 +139,13 @@ function App() {
     rank: 'Bombero'
   });
 
+  // HISTORIAL PRIVADO DE HIDRANTES
+  const [historyHydrant, setHistoryHydrant] = useState(null);
+  const [historyRows, setHistoryRows] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const canViewHistory = Boolean(session && authReady && canEdit);
+
   // CONTRASEÑA
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [newPassword, setNewPassword] = useState('');
@@ -243,6 +250,14 @@ function App() {
       setPicked(null);
     }
   }, [canEdit]);
+
+  useEffect(() => {
+    if (!canViewHistory) {
+      setHistoryHydrant(null);
+      setHistoryRows([]);
+      setHistoryError('');
+    }
+  }, [canViewHistory]);
 
   // FILTRAR HIDRANTES
   const visible = useMemo(() =>
@@ -566,6 +581,32 @@ function App() {
     setNotice('Contraseña actualizada correctamente.');
   }
 
+  // CONSULTAR HISTORIAL DE UN HIDRANTE
+  async function openHydrantHistory(hydrant) {
+    if (!db || !canViewHistory) return;
+
+    setHistoryHydrant(hydrant);
+    setHistoryRows([]);
+    setHistoryError('');
+    setHistoryLoading(true);
+
+    try {
+      const { data, error } = await db
+        .from('hydrant_activity')
+        .select('id, action, old_status, new_status, user_name, created_at')
+        .eq('hydrant_id', hydrant.id)
+        .order('created_at', { ascending: false })
+        .limit(100);
+
+      if (error) throw error;
+      setHistoryRows(data || []);
+    } catch (error) {
+      setHistoryError(error.message || 'No se pudo consultar el historial.');
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
   // ELIMINAR HIDRANTE
   async function remove(id) {
     if (!db || !admin || !session) return;
@@ -798,6 +839,12 @@ function App() {
                     </label>
                   )}
 
+                  {canViewHistory && (
+                    <button type="button" onClick={() => openHydrantHistory(x)}>
+                      Ver historial
+                    </button>
+                  )}
+
                   {admin && (
                     <button onClick={() => remove(x.id)}>
                       Eliminar registro
@@ -867,6 +914,77 @@ function App() {
           </div>
         </aside>
       </main>
+
+      {/* MODAL HISTORIAL DEL HIDRANTE (SOLO PERSONAL SAFD) */}
+      {historyHydrant && canViewHistory && (
+        <div className="modal-back" onClick={() => setHistoryHydrant(null)}>
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Historial del hidrante ${historyHydrant.code || ''}`}
+            onClick={e => e.stopPropagation()}
+            style={{ maxWidth: 620, width: 'min(94vw, 620px)', maxHeight: '85vh', overflowY: 'auto' }}
+          >
+            <button
+              type="button"
+              className="x"
+              onClick={() => setHistoryHydrant(null)}
+              aria-label="Cerrar historial"
+            >
+              ×
+            </button>
+
+            <h2>HISTORIAL DEL HIDRANTE</h2>
+            <p className="muted">
+              {historyHydrant.code || 'Hidrante'} · {historyHydrant.zone || 'Zona sin especificar'}
+            </p>
+
+            {historyLoading && <p className="muted">Cargando historial…</p>}
+            {historyError && <p role="alert" style={{ color: '#ef4444' }}>{historyError}</p>}
+            {!historyLoading && !historyError && historyRows.length === 0 && (
+              <p className="muted">Todavía no hay actividad registrada para este hidrante.</p>
+            )}
+
+            <div style={{ display: 'grid', gap: 10, marginTop: 16 }}>
+              {historyRows.map(entry => {
+                const actionLabel = entry.action === 'created'
+                  ? 'Hidrante registrado'
+                  : entry.action === 'deleted'
+                    ? 'Hidrante eliminado'
+                    : 'Hidrante modificado';
+                const oldLabel = STATUS[entry.old_status] || entry.old_status;
+                const newLabel = STATUS[entry.new_status] || entry.new_status;
+                const date = entry.created_at
+                  ? new Date(entry.created_at).toLocaleString('es-ES', {
+                      dateStyle: 'medium', timeStyle: 'short'
+                    })
+                  : 'Fecha desconocida';
+
+                return (
+                  <div key={entry.id} style={{ border: '1px solid #7775', borderRadius: 8, padding: 12 }}>
+                    <div style={{ fontWeight: 600 }}>{actionLabel}</div>
+                    {entry.action === 'updated' && oldLabel !== newLabel && (
+                      <div style={{ marginTop: 6 }}>
+                        {oldLabel || 'Sin estado'} → {newLabel || 'Sin estado'}
+                      </div>
+                    )}
+                    {entry.action === 'created' && newLabel && (
+                      <div style={{ marginTop: 6 }}>Estado inicial: {newLabel}</div>
+                    )}
+                    {entry.action === 'deleted' && oldLabel && (
+                      <div style={{ marginTop: 6 }}>Último estado: {oldLabel}</div>
+                    )}
+                    <small className="muted" style={{ display: 'block', marginTop: 8 }}>
+                      {entry.user_name || 'Usuario no identificado'} · {date}
+                    </small>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL NUEVO HIDRANTE */}
       {picked && adding && canEdit && (
