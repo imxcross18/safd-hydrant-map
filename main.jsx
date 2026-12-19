@@ -128,6 +128,9 @@ function App() {
 
   // GESTIÓN DE USUARIOS
   const [membersOpen, setMembersOpen] = useState(false);
+  const [membersList, setMembersList] = useState([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [membersError, setMembersError] = useState('');
   const [newMember, setNewMember] = useState({
     full_name: '',
     password: '',
@@ -369,8 +372,48 @@ function App() {
     setAdding(false);
     setPicked(null);
     setMembersOpen(false);
+    setMembersList([]);
+    setMembersError('');
 
     setNotice('Sesión cerrada correctamente.');
+  }
+
+  // CONSULTAR LISTADO DE MIEMBROS (SOLO ADMINISTRADORES)
+  async function loadMembers() {
+    if (!db || !admin) return;
+
+    setMembersLoading(true);
+    setMembersError('');
+
+    try {
+      const { data: sessionData } = await db.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error('Debes iniciar sesión de nuevo.');
+
+      const response = await fetch(`${url}/functions/v1/list-safd-members`, {
+        method: 'GET',
+        headers: {
+          apikey: key,
+          Authorization: `Bearer ${token}`
+        }
+      });
+
+      const result = await response.json();
+      if (!response.ok || !result.success || !Array.isArray(result.members)) {
+        throw new Error(result.error || 'No se pudo cargar el personal SAFD.');
+      }
+
+      setMembersList(result.members);
+    } catch (error) {
+      setMembersError(error.message || 'Error al consultar los miembros.');
+    } finally {
+      setMembersLoading(false);
+    }
+  }
+
+  function openMembers() {
+    setMembersOpen(true);
+    loadMembers();
   }
 
   // CREAR MIEMBRO SAFD
@@ -422,6 +465,7 @@ function App() {
         rank: 'Bombero'
       });
 
+      await loadMembers();
       setMembersOpen(false);
     } catch (error) {
       setNotice(error.message || 'Error creando miembro.');
@@ -536,7 +580,7 @@ function App() {
               {admin && (
                 <button
                   className="admin-btn"
-                  onClick={() => setMembersOpen(true)}
+                  onClick={openMembers}
                 >
                   GESTIONAR MIEMBROS
                 </button>
@@ -888,10 +932,10 @@ function App() {
         </div>
       )}
 
-      {/* MODAL CREAR MIEMBROS */}
+      {/* MODAL GESTIÓN DE MIEMBROS */}
       {membersOpen && admin && (
         <div className="modal-back">
-          <form className="modal" onSubmit={createMember}>
+          <div className="modal" style={{ maxWidth: 620, width: 'min(94vw, 620px)', maxHeight: '90vh', overflowY: 'auto' }}>
             <button
               type="button"
               className="x"
@@ -901,67 +945,76 @@ function App() {
             </button>
 
             <h2>GESTIÓN DE MIEMBROS SAFD</h2>
+            <p className="muted">Personal registrado en el departamento.</p>
 
-            <p className="muted">
-              Crear una nueva cuenta de bombero.
-            </p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+              <span>Miembros: {membersList.length}</span>
+              <button type="button" className="admin-btn" onClick={loadMembers} disabled={membersLoading}>
+                {membersLoading ? 'Cargando…' : 'Actualizar lista'}
+              </button>
+            </div>
 
-            <label>
-              Nombre completo
-              <input
-                required
-                value={newMember.full_name}
-                onChange={e =>
-                  setNewMember({
-                    ...newMember,
-                    full_name: e.target.value
-                  })
-                }
-                placeholder="Ej. John Smith"
-              />
-            </label>
+            {membersError && <p role="alert" style={{ color: '#ef4444' }}>{membersError}</p>}
+            {membersLoading && <p className="muted">Consultando miembros…</p>}
 
-            <label>
-              Rango
-              <select
-                value={newMember.rank}
-                onChange={e =>
-                  setNewMember({
-                    ...newMember,
-                    rank: e.target.value
-                  })
-                }
-              >
-                {RANKS.map(rank => (
-                  <option key={rank} value={rank}>
-                    {rank}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {!membersLoading && !membersError && membersList.length === 0 && (
+              <p className="muted">No hay miembros registrados.</p>
+            )}
 
-            <label>
-              Contraseña inicial
-              <input
-                type="password"
-                required
-                minLength={12}
-                autoComplete="new-password"
-                value={newMember.password}
-                onChange={e =>
-                  setNewMember({
-                    ...newMember,
-                    password: e.target.value
-                  })
-                }
-                placeholder="Mínimo 12 caracteres"
-              />
-            </label>
+            <div style={{ display: 'grid', gap: 8, marginBottom: 24 }}>
+              {membersList.map(person => (
+                <div key={person.user_id} style={{ border: '1px solid #7775', borderRadius: 8, padding: 12, display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{person.full_name}</div>
+                    <small className="muted">{person.rank}</small>
+                  </div>
+                  <span style={{ color: person.active ? '#22c55e' : '#ef4444', whiteSpace: 'nowrap', fontSize: 13 }}>
+                    {person.active ? '● Activo' : '● Inactivo'}
+                  </span>
+                </div>
+              ))}
+            </div>
 
-            <button className="add full" disabled={busy}>
-              {busy ? 'Creando…' : 'Crear miembro SAFD'}
-            </button>
-          </form>
+            <form onSubmit={createMember}>
+              <h2>CREAR NUEVO MIEMBRO</h2>
+              <label>
+                Nombre completo
+                <input
+                  required
+                  value={newMember.full_name}
+                  onChange={e => setNewMember({ ...newMember, full_name: e.target.value })}
+                  placeholder="Ej. John Smith"
+                />
+              </label>
+
+              <label>
+                Rango
+                <select
+                  value={newMember.rank}
+                  onChange={e => setNewMember({ ...newMember, rank: e.target.value })}
+                >
+                  {RANKS.map(rank => <option key={rank} value={rank}>{rank}</option>)}
+                </select>
+              </label>
+
+              <label>
+                Contraseña inicial
+                <input
+                  type="password"
+                  required
+                  minLength={12}
+                  autoComplete="new-password"
+                  value={newMember.password}
+                  onChange={e => setNewMember({ ...newMember, password: e.target.value })}
+                  placeholder="Mínimo 12 caracteres"
+                />
+              </label>
+
+              <button className="add full" disabled={busy}>
+                {busy ? 'Creando…' : 'Crear miembro SAFD'}
+              </button>
+            </form>
+          </div>
         </div>
       )}
 
