@@ -568,11 +568,11 @@ function App() {
 
           {session && authReady && (
             <small>
-              {admin
-                ? ' · ADMINISTRADOR'
-                : member
-                  ? ` · ${member.full_name} · ${member.rank}`
-                  : ' · SIN PERMISOS'}
+              {member
+                ? ` · ${member.full_name} · ${member.rank}${admin ? ' · Administrador' : ''}`
+                : admin
+                  ? ' · Administrador principal'
+                  : ' · Sin permisos'}
             </small>
           )}
         </div>
