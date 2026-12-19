@@ -1,0 +1,114 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { MapContainer, ImageOverlay, Marker, Popup, useMapEvents } from 'react-leaflet';
+import L from 'leaflet';
+import { createClient } from '@supabase/supabase-js';
+import 'leaflet/dist/leaflet.css';
+import './style.css';
+
+const url = import.meta.env.VITE_SUPABASE_URL;
+const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+const db = url && key ? createClient(url, key) : null;
+// Coordinates are stored as x/y in the SQL table. The image is a local GTA V map asset.
+const bounds = [[0, 0], [5531, 8579]];
+const hydrantIcon = L.divIcon({ className: 'hydrant-pin', html: '<span>✚</span>', iconSize: [28, 28], iconAnchor: [14, 14] });
+
+function ClickCapture({ enabled, onPick }) {
+  useMapEvents({ click(e) { if (enabled) onPick({ x: e.latlng.lng, y: e.latlng.lat }); } });
+  return null;
+}
+
+function App() {
+  const [items, setItems] = useState([]);
+  const [filter, setFilter] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [picked, setPicked] = useState(null);
+  const [form, setForm] = useState({ code: '', zone: '', status: 'operational', notes: '' });
+  const [notice, setNotice] = useState('');
+  const [admin, setAdmin] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const configured = Boolean(db);
+
+  async function load() {
+    if (!db) return;
+    const { data, error } = await db.from('hydrants').select('*').order('created_at', { ascending: false });
+    if (error) setNotice(`Error cargando hidrantes: ${error.message}`);
+    else setItems(data || []);
+  }
+
+  async function refreshAdmin(session) {
+    if (!db || !session?.user) { setAdmin(false); return; }
+    const { data, error } = await db.rpc('is_hydrant_admin');
+    setAdmin(!error && data === true);
+  }
+
+  useEffect(() => {
+    if (!db) return;
+    load();
+    db.auth.getSession().then(({ data }) => refreshAdmin(data.session));
+    const { data: authListener } = db.auth.onAuthStateChange((_event, session) => refreshAdmin(session));
+    const channel = db.channel('hydrants-live').on('postgres_changes', { event: '*', schema: 'public', table: 'hydrants' }, load).subscribe();
+    return () => { authListener.subscription.unsubscribe(); db.removeChannel(channel); };
+  }, []);
+
+  const visible = useMemo(() => items.filter(x => `${x.code || ''} ${x.zone || ''} ${x.status || ''} ${x.notes || ''}`.toLowerCase().includes(filter.toLowerCase())), [items, filter]);
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!picked || !db) return;
+    setBusy(true);
+    const { error } = await db.from('hydrants').insert({ ...form, x: picked.x, y: picked.y });
+    setBusy(false);
+    if (error) { setNotice(`No se pudo guardar: ${error.message}`); return; }
+    setNotice('Hidrante registrado correctamente.');
+    setForm({ code: '', zone: '', status: 'operational', notes: '' });
+    setPicked(null); setAdding(false); load();
+  }
+
+  async function login(e) {
+    e.preventDefault();
+    if (!db) return;
+    setBusy(true);
+    const { data, error } = await db.auth.signInWithPassword({ email, password });
+    setBusy(false);
+    if (error) { setNotice(`No se pudo iniciar sesión: ${error.message}`); return; }
+    const { data: isAdmin, error: roleError } = await db.rpc('is_hydrant_admin');
+    setAdmin(!roleError && isAdmin === true);
+    if (!roleError && isAdmin === true) { setAdminOpen(false); setNotice('Sesión de administrador iniciada.'); }
+    else { setNotice('La cuenta ha iniciado sesión, pero no tiene permisos de administrador.'); }
+    setPassword('');
+  }
+
+  async function logout() {
+    await db.auth.signOut(); setAdmin(false); setNotice('Sesión de administrador cerrada.');
+  }
+
+  async function remove(id) {
+    if (!admin || !window.confirm('¿Eliminar este hidrante?')) return;
+    const { error } = await db.from('hydrants').delete().eq('id', id);
+    setNotice(error ? `No se pudo eliminar: ${error.message}` : 'Registro eliminado.'); load();
+  }
+
+  async function changeStatus(id, status) {
+    if (!admin) return;
+    const { error } = await db.from('hydrants').update({ status }).eq('id', id);
+    setNotice(error ? `No se pudo actualizar: ${error.message}` : 'Estado actualizado.'); load();
+  }
+
+  return <div className="app">
+    <header><div className="brand"><div className="crest">✚</div><div><h1>SAFD <span>HYDRANT MAP</span></h1><small>LOS SANTOS FIRE DEPARTMENT · SAN ANDREAS</small></div></div><div className="head-actions"><span className="online"><i/> {configured ? 'BASE DE DATOS CONFIGURADA' : 'FALTA CONFIGURACIÓN'}</span>{admin ? <button className="admin-btn" onClick={logout}>CERRAR SESIÓN ADMIN</button> : <button className="admin-btn" onClick={() => setAdminOpen(true)}>ADMINISTRACIÓN</button>}</div></header>
+    <section className="toolbar"><div><b>MAPA OPERATIVO</b><small>LOS SANTOS & BLAINE COUNTY</small></div><input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Buscar por ID, zona o estado…"/><button className={adding ? 'cancel' : 'add'} onClick={() => { setAdding(!adding); setPicked(null); }}>{adding ? 'Cancelar' : '＋ Añadir hidrante'}</button></section>
+    {adding && <div className="instruction">Haz clic en el mapa para señalar la ubicación del hidrante. Después completa su ficha.</div>}
+    <main><div className="map-wrap"><MapContainer crs={L.CRS.Simple} bounds={bounds} minZoom={-3} maxZoom={2} zoom={-2} maxBounds={bounds} maxBoundsViscosity={0.8} scrollWheelZoom><ImageOverlay url="/gta-v-map.jpg" bounds={bounds}/><ClickCapture enabled={adding} onPick={setPicked}/>{visible.map(x => <Marker key={x.id} position={[x.y, x.x]} icon={hydrantIcon}><Popup><strong>{x.code || 'Hidrante'}</strong><br/>{x.zone}<br/>Estado: {x.status}<br/>{x.notes}<br/>{admin && <><label>Modificar estado <select value={x.status} onChange={e => changeStatus(x.id, e.target.value)}><option value="operational">Operativo</option><option value="damaged">Revisión necesaria</option><option value="out_of_service">Fuera de servicio</option></select></label><button onClick={() => remove(x.id)}>Eliminar registro</button></>}</Popup></Marker>)}</MapContainer>
+      {!configured && <div className="setup-note">MAPA EN MODO PREPARACIÓN <span>Configura las variables de Supabase para activar los registros compartidos.</span></div>}
+      </div><aside><div className="panel-title">INVENTARIO <span>{visible.length}</span></div><p className="muted">HIDRANTES REGISTRADOS</p>{visible.length === 0 ? <div className="empty">✚<p>Aún no hay hidrantes registrados.</p><small>Los registros aparecerán aquí.</small></div> : visible.map(x => <article className="record" key={x.id}><div className="record-icon">✚</div><div><b>{x.code || 'Hidrante sin ID'}</b><small>{x.zone || 'Zona sin especificar'} · {x.status === 'operational' ? 'Operativo' : x.status === 'damaged' ? 'Revisión necesaria' : 'Fuera de servicio'}</small></div><span className="dot"/></article>)}<div className="legend"><b>ESTADO</b><p><i className="green"/> Operativo</p><p><i className="yellow"/> Revisión necesaria</p><p><i className="red"/> Fuera de servicio</p></div></aside></main>
+    {picked && adding && <div className="modal-back"><form className="modal" onSubmit={submit}><button type="button" className="x" onClick={() => setPicked(null)}>×</button><h2>NUEVO HIDRANTE</h2><p className="muted">Punto seleccionado en el mapa.</p><label>Identificador<input required value={form.code} onChange={e => setForm({ ...form, code: e.target.value })} placeholder="Ej. H-001"/></label><label>Zona / distrito<input required value={form.zone} onChange={e => setForm({ ...form, zone: e.target.value })} placeholder="Ej. Davis"/></label><label>Estado<select value={form.status} onChange={e => setForm({ ...form, status: e.target.value })}><option value="operational">Operativo</option><option value="damaged">Revisión necesaria</option><option value="out_of_service">Fuera de servicio</option></select></label><label>Observaciones<textarea value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })}/></label><button className="add full" disabled={busy}>{busy ? 'Guardando…' : 'Guardar hidrante'}</button></form></div>}
+    {adminOpen && <div className="modal-back"><form className="modal" onSubmit={login}><button type="button" className="x" onClick={() => setAdminOpen(false)}>×</button><h2>ACCESO DE ADMINISTRACIÓN</h2><p className="muted">Inicia sesión con una cuenta autorizada por SAFD.</p><label>Correo electrónico<input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required/></label><label>Contraseña<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required/></label><button className="add full" disabled={busy}>{busy ? 'Accediendo…' : 'Iniciar sesión'}</button></form></div>}
+    {notice && <button className="toast" onClick={() => setNotice('')}>{notice}　×</button>}<footer>SAFD HYDRANT MAP <span>COMMUNITY RESOURCE · SAN ANDREAS</span></footer>
+  </div>;
+}
+
+createRoot(document.getElementById('root')).render(<App/>);
