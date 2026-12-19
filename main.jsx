@@ -665,11 +665,21 @@ function App() {
       {/* CABECERA */}
       <header>
         <div className="brand">
-          <div className="crest">✚</div>
+          <img
+            src="/safd-logo.webp"
+            alt="Escudo del San Andreas Fire Department"
+            style={{
+              width: 54,
+              height: 62,
+              objectFit: 'contain',
+              flexShrink: 0,
+              display: 'block'
+            }}
+          />
 
           <div>
             <h1>
-              SAFD <span>HYDRANT MAP</span>
+              SAFD - <span>MAPA DE HIDRANTES</span>
             </h1>
 
             <small>
