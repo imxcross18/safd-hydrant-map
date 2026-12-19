@@ -782,7 +782,7 @@ function App() {
             crs={GTA_CRS}
             bounds={bounds}
             minZoom={0}
-            maxZoom={5}
+            maxZoom={7}
             zoom={0}
             maxBounds={bounds}
             maxBoundsViscosity={0.8}
@@ -792,7 +792,8 @@ function App() {
               key={mapStyle}
               url={`${TILE_URL}/${mapStyle}/{z}/{x}-{y}.webp`}
               minZoom={0}
-              maxZoom={5}
+              maxZoom={7}
+              maxNativeZoom={5}
               noWrap={true}
               bounds={bounds}
             />
